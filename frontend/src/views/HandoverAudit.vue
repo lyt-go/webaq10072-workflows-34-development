@@ -11,6 +11,7 @@ const labels = computed(() => new Map([
   ...ledger.value.materials.map(r => [r.id, r.title] as const),
   ...ledger.value.handovers.map(r => [r.id, ledger.value.materials.find(m => m.id === r.materialId)?.title ?? '归档材料'] as const),
 ]))
+const detail = (target: string) => ledger.value.handovers.find(r => r.id === target)
 </script>
 
 <template>
@@ -18,8 +19,15 @@ const labels = computed(() => new Map([
     <header class="page-head"><div><h2>交接核对</h2><p class="page-desc">按席位核对核发、领取及办结等实际办理记录。</p></div></header>
     <label>办理席位 <select v-model="filter"><option>全部</option><option v-for="desk in receivingDesks" :key="desk">{{ desk }}</option></select></label>
     <div class="table-scroll">
-      <table class="data-table"><thead><tr><th>办理时间</th><th>材料</th><th>办理动作</th><th>接班席</th></tr></thead><tbody>
-        <tr v-for="event in events" :key="event.id"><td>{{ new Date(event.at).toLocaleString() }}</td><td>{{ labels.get(event.target) }}</td><td>{{ event.action }}</td><td>{{ event.desk ?? '—' }}</td></tr>
+      <table class="data-table"><thead><tr><th>办理时间</th><th>材料</th><th>材料版本</th><th>办理动作</th><th>接班席</th><th>现场时点</th></tr></thead><tbody>
+        <tr v-for="event in events" :key="event.id">
+          <td>{{ new Date(event.at).toLocaleString() }}</td>
+          <td>{{ labels.get(event.target) }}</td>
+          <td>{{ detail(event.target) ? `第 ${detail(event.target)!.revision} 版` : '—' }}</td>
+          <td>{{ event.action }}</td>
+          <td>{{ event.desk ?? '—' }}</td>
+          <td>{{ detail(event.target)?.siteTime ?? '—' }}</td>
+        </tr>
       </tbody></table>
     </div>
     <p v-if="!events.length">暂无匹配的办理记录</p>

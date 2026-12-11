@@ -6,14 +6,17 @@ export const receivingDesks = ['早班', '晚班', '发布值守'] as const
 export type MaterialKind = typeof materialKinds[number]
 export type Desk = typeof receivingDesks[number]
 
+// 每个席位最多同时持有两份“已领取且未办结或退回”的交接，其余按队列候补。
+export const deskQuota = 2
+
 type Source = { module: string; row: number; title: string; state: string }
 type Material = { id: string; title: string; kind: MaterialKind; revisions: Revision[] }
 type Revision = { number: number; body: string; createdAt: string; state: '草稿' | '已核发' | '已撤回'; source?: Source }
-type Handover = { id: string; materialId: string; revision: number; desk: Desk; state: '待领取' | '已领取' | '已办结' | '已退回'; createdAt: string; receipt?: Receipt }
+export type Handover = { id: string; materialId: string; revision: number; desk: Desk; state: '待领取' | '已领取' | '已办结' | '已退回'; createdAt: string; siteTime?: string; receipt?: Receipt }
 type Receipt = { materialTitle: string; body: string; kind: MaterialKind; revision: number; source?: Source; receivedAt: string; resolution?: string }
 type Event = { id: string; at: string; action: string; target: string; desk?: Desk }
 export type ReceiptCheck = { id: string; title: string; revision: number; result: '相符' | '有出入'; note: string; checkedAt: string }
-type Ledger = { version: 1; materials: Material[]; handovers: Handover[]; events: Event[]; checks: ReceiptCheck[] }
+export type Ledger = { version: 1; materials: Material[]; handovers: Handover[]; events: Event[]; checks: ReceiptCheck[] }
 
 const storageKey = 'inject-filter-desk:handover:v1'
 const now = () => new Date().toISOString()
@@ -72,6 +75,53 @@ function makeRevision(number: number, body: string, source?: Source): Revision {
   return { number, body: text, createdAt: now(), state: '草稿', source }
 }
 
+function normalizeSiteTime(value?: string) {
+  const text = value?.trim()
+  if (!text) return undefined
+  if (text.length > 40) throw new Error('现场办理时点不能超过 40 字符')
+  return text
+}
+
+// 已领取且尚未办结或退回的交接按送达先后排成队；材料撤回核发后不再参与候补。
+function claimable(ledger: Ledger, handover: Handover) {
+  const revision = revisionAt(materialAt(ledger, handover.materialId), handover.revision)
+  return revision.state === '已核发'
+}
+
+function queueOrder(ledger: Ledger, desk: Desk) {
+  return ledger.handovers
+    .filter(r => r.desk === desk && (r.state === '已领取' || (r.state === '待领取' && claimable(ledger, r))))
+    .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
+}
+
+function occupancy(ledger: Ledger, desk: Desk) {
+  const held = ledger.handovers.filter(r => r.desk === desk && r.state === '已领取').length
+  const queued = queueOrder(ledger, desk).filter(r => r.state === '待领取')
+  return { held, queued, free: Math.max(0, deskQuota - held) }
+}
+
+// 名额占用情况：held 为本席已领取且未办结或退回的件数，free 为还能再领的件数。
+export function deskQuotaState(ledger: Ledger, desk: Desk) {
+  const { held, queued, free } = occupancy(ledger, desk)
+  return { limit: deskQuota, held, queued: queued.length, free }
+}
+
+// 仍在候补队列里的交接（按先到顺序）；材料已撤回核发的不再占位。
+export function pendingQueue(ledger: Ledger, desk: Desk) {
+  return queueOrder(ledger, desk).filter(r => r.state === '待领取')
+}
+
+// 名额只按“已领取且未办结或退回”的件数计算，候补件须等前面先到的交接先占位。
+export function canReceive(ledger: Ledger, handover: Handover) {
+  if (handover.state !== '待领取') return { ok: false as const, reason: '此交接已经受理' }
+  if (!claimable(ledger, handover)) return { ok: false as const, reason: '材料已失去领取资格' }
+  const { queued, free } = occupancy(ledger, handover.desk)
+  const index = queued.findIndex(r => r.id === handover.id)
+  if (free === 0) return { ok: false as const, reason: `本席名额已满（${deskQuota}/${deskQuota}），请先办结或退回一件已领取交接` }
+  if (index < 0 || index >= free) return { ok: false as const, reason: '前面还有先到的候补交接，请按先到顺序等待名额' }
+  return { ok: true as const }
+}
+
 export function registerMaterial(title: string, kind: MaterialKind, body: string, source?: Source) {
   const label = title.trim()
   if (!label || label.length > 80) throw new Error('标题须为 1 至 80 字符')
@@ -103,13 +153,14 @@ export function changeRelease(key: string, number: number, next: '已核发' | '
   })
 }
 
-export function dispatchMaterial(key: string, number: number, desk: Desk) {
+export function dispatchMaterial(key: string, number: number, desk: Desk, siteTime?: string) {
   if (!receivingDesks.includes(desk)) throw new Error('接班席无效')
+  const at = normalizeSiteTime(siteTime)
   return update(ledger => {
     const item = materialAt(ledger, key)
     const revision = revisionAt(item, number)
     if (revision.state !== '已核发') throw new Error('该版本当前未核发')
-    const transfer: Handover = { id: id(), materialId: key, revision: number, desk, state: '待领取', createdAt: now() }
+    const transfer: Handover = { id: id(), materialId: key, revision: number, desk, state: '待领取', createdAt: now(), siteTime: at }
     ledger.handovers.push(transfer)
     append(ledger, '送交接班席', transfer.id, desk)
     return transfer.id
@@ -119,10 +170,10 @@ export function dispatchMaterial(key: string, number: number, desk: Desk) {
 export function receiveHandover(key: string) {
   return update(ledger => {
     const handover = handoverAt(ledger, key)
-    if (handover.state !== '待领取') throw new Error('此交接已经受理')
+    const allowed = canReceive(ledger, handover)
+    if (!allowed.ok) throw new Error(allowed.reason)
     const material = materialAt(ledger, handover.materialId)
     const revision = revisionAt(material, handover.revision)
-    if (revision.state !== '已核发') throw new Error('材料已失去领取资格')
     handover.receipt = { materialTitle: material.title, body: revision.body, revision: revision.number,
       kind: material.kind, source: revision.source, receivedAt: now() }
     handover.state = '已领取'

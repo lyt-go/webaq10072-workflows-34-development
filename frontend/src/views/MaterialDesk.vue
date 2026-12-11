@@ -10,6 +10,7 @@ const kind = ref<MaterialKind>('简报正文')
 const source = ref('')
 const selected = ref('')
 const desk = ref<Desk>('早班')
+const siteTime = ref('')
 const keyword = ref('')
 const records = ref<ReturnType<typeof listSourceRecords>>([])
 const materials = computed(() => ledger.value.materials.filter(r => r.title.includes(keyword.value.trim())))
@@ -33,6 +34,11 @@ function edit(key: string) {
   selected.value = key
   body.value = ''
   source.value = ''
+  siteTime.value = ''
+}
+
+function dispatch(key: string, number: number) {
+  run(() => dispatchMaterial(key, number, desk.value, siteTime.value), '已送交接班席')
 }
 </script>
 
@@ -67,13 +73,14 @@ function edit(key: string) {
     <section v-if="current" aria-label="材料版本">
       <h3>版本与送交</h3>
       <label>接班席 <select v-model="desk"><option v-for="name in receivingDesks" :key="name">{{ name }}</option></select></label>
+      <label>现场办理时点（选填） <input v-model="siteTime" maxlength="40" placeholder="如 09:05 或 2026-12-11 09:05" /></label>
       <article v-for="revision in current.revisions" :key="revision.number" class="handover-card">
         <h4>第 {{ revision.number }} 版 · {{ revision.state }}</h4>
         <p class="handover-body">{{ revision.body }}</p>
         <p v-if="revision.source">来源 {{ revision.source.title }} · {{ revision.source.state }}</p>
         <button v-if="revision.state === '草稿'" class="btn" @click="run(() => changeRelease(current!.id, revision.number, '已核发'), '版本已核发')">核发材料</button>
         <template v-if="revision.state === '已核发'">
-          <button class="btn" @click="run(() => dispatchMaterial(current!.id, revision.number, desk), '已送交接班席')">送交接班席</button>
+          <button class="btn" @click="dispatch(current!.id, revision.number)">送交接班席</button>
           <button class="btn" @click="run(() => changeRelease(current!.id, revision.number, '已撤回'), '已撤回核发')">撤回核发</button>
         </template>
       </article>

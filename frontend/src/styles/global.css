@@ -261,6 +261,8 @@ h2 {
 .warn-tag { background: #feebc8; color: #9a4b00; padding: 2px 8px; border-radius: 999px; font-size: 11px; }
 .head-meta { color: var(--muted); font-size: 12px; }
 
+/* 队列变化不应带动滚动位置：关闭整页滚动锚定，避免新到材料把已滚好的按钮挪走。 */
+body { overflow-anchor: none; }
 .handover-page label { display: grid; gap: .35rem; max-width: 42rem; }
 .handover-page textarea { width: 100%; resize: vertical; }
 .handover-form { display: grid; gap: .6rem; align-items: start; justify-items: start; margin-block: 1rem; }
@@ -270,3 +272,8 @@ h2 {
 .handover-card { margin: .75rem 0; padding: .85rem; border: 1px solid var(--border, #d8e0e5); border-radius: .5rem; }
 .handover-card h3, .handover-card h4 { margin-block: 0 .5rem; }
 .handover-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.handover-meta { color: var(--muted); font-size: 12px; margin-block: .25rem .5rem; }
+/* 待领件资格说明固定占两行，后到材料刷新队列位次时不挤动下面的领取按钮。 */
+.handover-meta.meta-fixed { min-height: 2.9em; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.desk-quota { display: flex; flex-wrap: nowrap; gap: .25rem; align-items: baseline; margin: .75rem 0 1rem; padding: .5rem .75rem; background: #e6ede7; border: 1px solid var(--border); border-radius: .5rem; font-size: 13px; white-space: nowrap; overflow-x: auto; }
+.btn.primary[aria-disabled="true"] { background: #a7b8ac; border-color: #a7b8ac; color: #f4f8f5; }
